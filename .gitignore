@@ -1,0 +1,34 @@
+# ESP-IDF build output and generated config
+firmware/build/
+firmware/build_*/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/managed_components/
+firmware/dependencies.lock
+
+# Morse Micro MM-IoT-SDK artefacts — NEVER commit these.
+# morselib, mm_shims and mmregdb are pulled from $MMIOT_ROOT at build time, and the
+# MM6108 firmware/BCF blobs are produced into the build. They are distributed under the
+# Morse Micro Binary Distribution Licence and are not redistributable here.
+*.mbin
+**/morselib/
+**/mm_shims/
+**/mmregdb/
+
+# Built firmware images and captures — never commit (an image statically links morselib)
+*.bin
+*.elf
+*.map
+*.pcap
+*.pcapng
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors / OS
+.vscode/
+.idea/
+.claude/
+Thumbs.db
+desktop.ini

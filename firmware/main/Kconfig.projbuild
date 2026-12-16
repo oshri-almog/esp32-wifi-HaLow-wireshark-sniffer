@@ -1,0 +1,10 @@
+menu "HaLow Monitor Board Options"
+    config HALOW_LDO_GPIO
+        int "HaLow module LDO/power-enable GPIO (-1 = none)"
+        default -1
+        help
+            Some carrier boards (e.g. Heltec HT-RC3268 / RC32) gate power to the
+            MM6108 module behind an LDO enable line. Set this to that GPIO number
+            and the monitor will drive it HIGH before mmhal_init(). Leave at -1 on
+            boards (Seeed/Elecrow XIAO) where the module is always powered.
+endmenu

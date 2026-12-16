@@ -1,0 +1,166 @@
+# ESP32 Wi-Fi HaLow Wireshark Sniffer
+
+**A Morse Micro MM6108 (802.11ah / S1G) monitor on an ESP32-S3, as an ordinary Wireshark capture
+interface — sub-GHz Wi-Fi HaLow, with a region and channel picker.**
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Host](https://img.shields.io/badge/host-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
+![Modem](https://img.shields.io/badge/modem-Morse%20Micro%20MM6108-red)
+![Board](https://img.shields.io/badge/board-ESP32--S3-red)
+![Wireshark](https://img.shields.io/badge/Wireshark-4.2%2B-1679A7)
+
+Turn a Morse Micro **MM6108** HaLow board into an 802.11ah sniffer that appears in Wireshark as an
+ordinary capture interface. The board tunes the sub-GHz S1G channels of a regulatory region you
+pick, captures the beacons, management and data frames it hears, and streams them to the host as
+radiotap + libpcap over its USB port. Wireshark's own 802.11 dissector reads the S1G frames — no
+HaLow-specific plugin needed.
+
+This is the HaLow sibling of the
+[ESP32-C5 Wireshark Sniffer](https://github.com/oshri-almog/esp32c5-wireshark-sniffer): the same
+"board speaks libpcap, Wireshark does the rest" approach and the same host handshake, on different
+hardware (a Morse Micro MM6108 modem on an ESP32-S3 host, instead of an ESP32-C5 Wi-Fi radio).
+
+> **The firmware needs the Morse Micro MM-IoT-SDK, which is not in this repository.** The MM6108
+> support (`morselib`, `mm_shims`, `mmregdb`) and the MM6108 firmware blobs are distributed by Morse
+> Micro under their Binary Distribution Licence and cannot be redistributed here. You obtain the
+> MM-IoT-SDK yourself and build against it. Because the built image statically links `morselib`,
+> there is **no browser flasher** for this project — you flash the image you build, with esptool.
+> See [BUILD-AND-TEST.md](BUILD-AND-TEST.md).
+
+> **Status: new and bench-tested, not yet proven on the air.** The firmware streams S1G records
+> from the board to a host over USB. The host helper and Wireshark extcap here are freshly adapted
+> from the sibling project and are intended to be built and verified against hardware — see
+> [BUILD-AND-TEST.md](BUILD-AND-TEST.md) and [Known limitations](#known-limitations).
+
+## What it does
+
+| | |
+|---|---|
+| **A HaLow interface in Wireshark** | The board shows up as *ESP32 Wi-Fi HaLow sniffer*; capture from it like any other interface. Frames arrive as radiotap (DLT 127), so Wireshark's 802.11 dissector names the addresses, SSIDs and S1G fields. |
+| **Regulatory regions** | Pick US, CA, AU, NZ, JP, KR, EU, GB, IN, or *All regions*. A HaLow channel number means nothing without a region — the same number is a different frequency in each — so you choose the region first. *All regions* sweeps the cross-region union by frequency, for finding HaLow on an unknown plan. |
+| **S1G channels, any shape** | The region's S1G channel numbers (US `12,28,44` are the 8 MHz channels; others are 4, 2 or 1 MHz). Leave it empty for the default 8 MHz set, or `*` for every channel of the region. |
+| **Live retuning** | Region, channels and dwell take effect at runtime; the scan loop re-tunes the modem between sweeps. |
+| **Radio metadata** | A radiotap header per frame: the sub-GHz centre frequency and the signal in dBm. |
+| **Receive only** | The monitor interface never transmits. |
+
+## Quick start
+
+```bash
+git clone <your-remote>/esp32-wifi-HaLow-wireshark-sniffer
+cd esp32-wifi-HaLow-wireshark-sniffer
+pip install -r requirements.txt
+python extcap/install.py          # register the HaLow interface with Wireshark
+```
+
+Build and flash the firmware against your MM-IoT-SDK (full steps, with the environment variables and
+the board pin maps, in [BUILD-AND-TEST.md](BUILD-AND-TEST.md)):
+
+```bash
+export MMIOT_ROOT=/path/to/mm-iot-esp32/framework   # your MM-IoT-SDK checkout
+cd firmware
+idf.py set-target esp32s3
+idf.py -p /dev/ttyACM0 flash                         # COM14 on Windows
+```
+
+Open Wireshark, press <kbd>F5</kbd>, and double-click the HaLow interface.
+
+## What is in here
+
+```
+firmware/     ESP-IDF project: the MM6108 HaLow monitor (builds against the MM-IoT-SDK)
+extcap/       the Wireshark plugin, and install.py which registers it
+host/         sniffer.py, for captures from the command line
+wireshark/    the Wireshark profile (columns, colours, filter buttons)
+tests/        offline tests for the libpcap framing and resync
+BUILD-AND-TEST.md   how to get the MM-IoT-SDK, build, flash and verify
+```
+
+There is deliberately no `docs/` browser flasher here (the sibling project has one): a browser
+flasher would have to host the firmware image, and the image links `morselib`, which may not be
+redistributed.
+
+## Command line
+
+Most people let Wireshark drive. For scripted captures:
+
+```bash
+python host/sniffer.py -p COM14                                 # open Wireshark on the board
+python host/sniffer.py -p COM14 --region US -c 12,28,44 -d 1500 # region, channels, dwell (ms)
+python host/sniffer.py -p COM14 --region EU -c '*' --no-wireshark --duration 60 -f out.pcap
+```
+
+## Firmware protocol
+
+The board speaks plain lines over its USB port — the same handshake as the sibling ESP32-C5 sniffer,
+plus `REGION`:
+
+| Command | |
+|---|---|
+| `START [<unix µs>\|0] [<nonce>]` | Begin a stream: the `<<START>>` marker line, then the libpcap global header (DLT 127), then records. |
+| `REGION <cc>\|ALL` | The regulatory domain whose channel numbers the `CHANNELS` list refers to (`US`, `EU`, …, or `ALL` for the cross-region union). |
+| `CHANNELS <spec>` | S1G channel numbers of the active region (`12,28,44`; `*`/`all` = every channel; empty/`auto` = the default 8 MHz set). |
+| `DWELL <ms>` | Time on each channel, 50–10000 ms (default 1500). |
+| `MODE HALOW` | Accepted and ignored — HaLow is the only radio. |
+| `CAPS` (also `CAP`, `IDENTIFY`) | One-line reply `<<CAPS>> v=1 chip=<idf-target> radios=halow region=<cc> regions=<csv>,ALL`. |
+
+Each record is a radiotap header (carrying the sub-GHz centre frequency and the signal) followed by
+the raw S1G 802.11 frame. Build-time board options (the MM6108 pin map, the power-enable GPIO for
+boards such as the Heltec RC32) are in `idf.py menuconfig` → *HaLow Monitor Board Options* and in
+`firmware/sdkconfig.defaults.esp32s3`.
+
+## Regions and channels
+
+Wi-Fi HaLow uses the licence-exempt sub-GHz bands, which differ by country (902–928 MHz in the US,
+863–868 MHz in much of Europe, and others elsewhere). A channel **number** is only meaningful inside
+a region — the firmware resolves it against the active region's plan from the MM-IoT-SDK regulatory
+database. Set the region to where you are, so the board stays on channels you are allowed to use.
+*All regions* tunes the union of every region's channels by frequency; because it is receive only,
+tuning a frequency outside your own domain is listen-only, but still check what you may receive
+where you are.
+
+## What Wireshark shows
+
+Frames arrive as **radiotap (DLT 127)**, the same framing as ordinary Wi-Fi, so Wireshark decodes
+the S1G frames with its built-in radiotap and 802.11 dissectors — devices by MAC, SSIDs, and the S1G
+fields. The radiotap channel is the **primary** 1 or 2 MHz sub-channel the frame was received on, so
+a station operating on an 8 MHz channel can show the narrow primary frequency rather than the full
+8 MHz width; the true operating width is in the beacon's S1G Operation element.
+
+## Requirements
+
+- A **Morse Micro MM6108** HaLow board on an **ESP32-S3** host (e.g. Heltec HT-HC32 "RC32", or a
+  Seeed/Elecrow XIAO ESP32-S3 with a HaLow module), connected by its **native USB** port
+  (VID `303A`, PID `1001`).
+- A **sub-GHz antenna** for the board's band (a 2.4/5 GHz Wi-Fi antenna is the wrong size).
+- The **Morse Micro MM-IoT-SDK** (to build the firmware) — see [BUILD-AND-TEST.md](BUILD-AND-TEST.md).
+- **Wireshark** 4.2+.
+- **Python** 3.8+ with `pyserial`.
+- **ESP-IDF** v5.5+ to build the firmware.
+
+On **Linux** the board appears as `/dev/ttyACM0`, and only members of the group that owns it may open
+it (`dialout` on Debian/Ubuntu/Fedora, `uucp` on Arch): `sudo usermod -aG dialout $USER`, then log
+out and back in.
+
+## Known limitations
+
+- **New; bench-tested, not yet proven on the air.** The firmware streams S1G records to a host over
+  USB. The host/extcap glue here is freshly adapted and should be verified end-to-end in Wireshark
+  against real HaLow traffic.
+- **Channel width in the display is the primary sub-channel**, not always the operating width (see
+  above).
+- **One channel at a time.** The modem dwells on each channel of the scan set in turn; hopping trades
+  coverage for completeness.
+- **Receive only.** The MONITOR interface never transmits; it decodes 802.11ah and nothing else on
+  the band (not LoRa, sub-GHz Zigbee or other ISM links).
+- **Throughput.** USB-Serial-JTAG manages a few hundred kB/s; on a busy channel the firmware drops
+  whole records rather than block, so the stream stays valid.
+
+## Licence and credits
+
+MIT for this repository's own code — see [LICENSE](LICENSE). The firmware
+(`firmware/main/src/scan.c`) is derived from Morse Micro's MM-IoT-SDK example and stays Apache-2.0,
+and building it needs the MM-IoT-SDK (`morselib` and the MM6108 blobs), which Morse Micro distributes
+under their Binary Distribution Licence and which is **not** included here. Prior art and the full
+attribution are in [CREDITS.md](CREDITS.md).
+
+Only capture traffic on networks and devices you own or are authorised to test.

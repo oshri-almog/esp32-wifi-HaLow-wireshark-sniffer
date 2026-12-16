@@ -1,0 +1,12 @@
+CONFIG_FREERTOS_HZ=1000
+
+CONFIG_IDF_TARGET="esp32s3"
+
+CONFIG_MBEDTLS_NIST_KW_C=y
+
+# Console on UART (no physical pins on these boards, so it goes nowhere harmlessly),
+# leaving the USB-Serial-JTAG peripheral free for the app's own usb_serial_jtag driver.
+# With the console also on USB-JTAG, the console handler and the app driver fight over the
+# peripheral and usb_serial_jtag_write_bytes deadlocks after a few writes.
+CONFIG_ESP_CONSOLE_NONE=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
