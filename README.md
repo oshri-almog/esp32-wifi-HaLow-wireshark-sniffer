@@ -32,6 +32,17 @@ hardware (a Morse Micro MM6108 modem on an ESP32-S3 host, instead of an ESP32-C5
 > from the sibling project and are intended to be built and verified against hardware — see
 > [BUILD-AND-TEST.md](BUILD-AND-TEST.md) and [Known limitations](#known-limitations).
 
+## Hardware
+
+<p align="center">
+  <img src="docs/images/heltec-rc32.jpg" alt="Two Heltec RC32 HaLow boards and a USB-A to USB-C adapter" width="420">
+</p>
+
+This project is developed and tested on the **[Heltec RC32](https://heltec.org/project/rc32/)**
+(HT-HC32), an ESP32-S3 with a Morse Micro MM6108 HaLow radio in a small USB-C case. In the photo
+the left board has its lid off (the RadioCore "Wireless Barebone System" label) and the right one
+is closed; the adapter connects the board's USB-C port to a USB-A port on the PC.
+
 ## What it does
 
 | | |
@@ -130,7 +141,7 @@ a station operating on an 8 MHz channel can show the narrow primary frequency ra
 
 ## Requirements
 
-- A **Morse Micro MM6108** HaLow board on an **ESP32-S3** host (e.g. Heltec HT-HC32 "RC32", or a
+- A **Morse Micro MM6108** HaLow board on an **ESP32-S3** host (e.g. the [Heltec RC32](https://heltec.org/project/rc32/) (HT-HC32), or a
   Seeed/Elecrow XIAO ESP32-S3 with a HaLow module), connected by its **native USB** port
   (VID `303A`, PID `1001`).
 - A **sub-GHz antenna** for the board's band (a 2.4/5 GHz Wi-Fi antenna is the wrong size).
