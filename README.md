@@ -43,7 +43,7 @@ hardware (a Morse Micro MM6108 modem on an ESP32-S3 host, instead of an ESP32-C5
 </p>
 
 Built and tested on the [Heltec RC32](https://heltec.org/project/rc32/) (ESP32-S3 + Morse Micro
-MM6108).
+MM6108). USB adapter for scale.
 
 ## What it does
 
