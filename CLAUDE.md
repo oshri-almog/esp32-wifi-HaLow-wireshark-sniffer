@@ -1,0 +1,4 @@
+- Do not add a browser flasher; the built firmware image must be flashed with esptool.
+- Flash the image you build with esptool, not a browser flasher.
+- Never commit morselib, mm_shims, mmregdb or *.mbin files; they come from the user's MM-IoT-SDK.
+- Keep the Apache-2.0 copyright and SPDX header in firmware/main/src/scan.c.

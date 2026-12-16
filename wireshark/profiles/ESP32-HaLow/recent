@@ -1,0 +1,6 @@
+# Recent settings file for Wireshark, ESP32-HaLow profile (only the settings this project sets;
+# Wireshark fills in the rest the first time it saves the profile).
+
+# Interface Toolbars show.
+# List of interface toolbars to show.
+gui.interface_toolbar_show: ESP32 Wi-Fi HaLow sniffer

@@ -145,6 +145,81 @@ def normalise_halow_channels(spec):
     return ",".join(str(n) for n in nums)
 
 
+# Each region's channels, generated from the SDK regulatory database (tools/gen_halow_regions.py).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from halow_regions import REGION_CHANNELS  # noqa: E402
+
+BANDWIDTHS = (1, 2, 4, 8)   # MHz; a HaLow channel NUMBER fixes its bandwidth
+
+
+def normalise_bandwidth(bw):
+    """None for "every bandwidth" (None, "", "all", "*", 0), else 1, 2, 4 or 8. ValueError otherwise."""
+    if bw is None:
+        return None
+    s = str(bw).strip().lower().replace("mhz", "").strip()
+    if s in ("", "all", "*", "0"):
+        return None
+    if s.isdigit() and int(s) in BANDWIDTHS:
+        return int(s)
+    raise ValueError("%r is not a HaLow bandwidth (1, 2, 4, 8 MHz or all)" % bw)
+
+
+def region_channels(region, bandwidth=None):
+    """The region's channels as (number, bandwidth MHz, centre kHz), optionally of one bandwidth only.
+    Empty for ALL (its channel numbers clash between regions) or an unknown code."""
+    return [c for c in REGION_CHANNELS.get(region or "", ()) if bandwidth is None or c[1] == bandwidth]
+
+
+def channel_label(chan):
+    number, bw, khz = chan
+    return "ch %d - %.1f MHz (%d MHz)" % (number, khz / 1000.0, bw)
+
+
+def scan_subchannels(region, number):
+    """The channels the board really dwells on for one channel number of a region.
+
+    The chip's scan only tunes 1 and 2 MHz channels, so the firmware scans a 4 or 8 MHz channel
+    through the region's 2 MHz channels inside it (1 MHz where there are none) - where a wide
+    network's beacons and control frames are. Mirrors add_scannable() in firmware scan.c.
+    """
+    chans = region_channels(region)
+    wide = [c for c in chans if c[0] == number]
+    if not wide:
+        return []
+    num, bw, khz = wide[0]
+    if bw <= 2:
+        return [wide[0]]
+    lo, hi = khz - bw * 500, khz + bw * 500
+    for sub in (2, 1):
+        inside = [c for c in chans if c[1] == sub and c[2] - sub * 500 >= lo and c[2] + sub * 500 <= hi]
+        if inside:
+            return inside
+    return []
+
+
+def resolve_channels(region, bandwidth, picked=()):
+    """What to send after CHANNELS for a region, a bandwidth (None = every bandwidth) and the channel
+    numbers the user picked (empty = every channel of that bandwidth).
+
+    Picked numbers the region does not have at that bandwidth are dropped; if none is left, the whole
+    bandwidth is scanned. Returns (spec, dropped): spec is "*" (every channel of the region) or
+    "n,n,..." in the region's order. ALL - the cross-region union - is always "*": a channel number
+    means a different frequency in each region, so the union cannot be narrowed by number.
+    """
+    if region == "ALL" or region not in REGION_CHANNELS:
+        return "*", list(picked)
+    have = [c[0] for c in region_channels(region, bandwidth)]
+    if not have:   # e.g. 8 MHz in JP, which has none: scan the whole region rather than nothing
+        return "*", list(picked)
+    keep = [n for n in have if n in set(picked)]
+    dropped = [n for n in picked if n not in have]
+    if keep:
+        return ",".join(map(str, keep)), dropped
+    if bandwidth is None:
+        return "*", dropped
+    return ",".join(map(str, have)), dropped
+
+
 # ----------------------------------------------------------------------------------------------
 # Wireshark
 # ----------------------------------------------------------------------------------------------
@@ -448,6 +523,10 @@ def parse_args():
                     help="S1G channels to scan, in the chosen region's numbering: one (12), several "
                          "(12,28,44), a range (1-9), '*' or 'all' for every channel of the region, or "
                          "'auto'/empty for the region's default 8 MHz set.")
+    ap.add_argument("-w", "--bandwidth", metavar="MHZ",
+                    help="scan only channels of this bandwidth: 1, 2, 4, 8 or all. With --channels, "
+                         "keeps the listed channels of that bandwidth; alone, scans all of them. Needs a "
+                         "region (default %s); ignored for ALL." % DEFAULT_REGION)
     ap.add_argument("-d", "--dwell", type=int, metavar="MS",
                     help="time spent on each channel before hopping to the next one, in ms (%d-%d)"
                          % (DWELL_MIN, DWELL_MAX))
@@ -475,6 +554,22 @@ def parse_args():
             args.channels = normalise_halow_channels(args.channels)
         except ValueError as e:
             ap.error("--channels: %s" % e)
+    if args.bandwidth is not None:
+        try:
+            bw = normalise_bandwidth(args.bandwidth)
+        except ValueError as e:
+            ap.error("--bandwidth: %s" % e)
+        if args.region is None:
+            args.region = DEFAULT_REGION
+            print("[i] --bandwidth needs a region; using %s" % DEFAULT_REGION)
+        picked = [int(n) for n in args.channels.split(",")] if args.channels not in (None, "", "*") else []
+        args.channels, dropped = resolve_channels(args.region, bw, picked)
+        if args.region == "ALL":
+            print("[i] ALL sweeps every channel of every region; --bandwidth and --channels do not apply")
+        elif dropped:
+            print("[!] Not %s channels of %s, ignored: %s"
+                  % ("%d MHz" % bw if bw else "any", args.region, ",".join(map(str, dropped))))
+    if args.channels is not None:
         shown = args.channels or "the region's default 8 MHz set"
         print("[i] Channels: %s" % ("every channel of the region" if args.channels == "*" else shown))
     if args.dwell is not None and not DWELL_MIN <= args.dwell <= DWELL_MAX:

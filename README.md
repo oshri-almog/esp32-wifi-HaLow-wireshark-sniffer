@@ -36,10 +36,10 @@ hardware (a Morse Micro MM6108 modem on an ESP32-S3 host, instead of an ESP32-C5
 
 | | |
 |---|---|
-| **A HaLow interface in Wireshark** | The board shows up as *ESP32 Wi-Fi HaLow sniffer*; capture from it like any other interface. Frames arrive as radiotap (DLT 127), so Wireshark's 802.11 dissector names the addresses, SSIDs and S1G fields. |
+| **A HaLow interface in Wireshark** | The board shows up as *ESP32 Wi-Fi HaLow sniffer*; capture from it like any other interface. Only boards that report a HaLow radio (the `CAPS` reply) are listed, so other ESP32 sniffers plugged into the same PC stay out of the list. Frames arrive as radiotap (DLT 127), so Wireshark's 802.11 dissector names the addresses, SSIDs and S1G fields. |
 | **Regulatory regions** | Pick US, CA, AU, NZ, JP, KR, EU, GB, IN, or *All regions*. A HaLow channel number means nothing without a region — the same number is a different frequency in each — so you choose the region first. *All regions* sweeps the cross-region union by frequency, for finding HaLow on an unknown plan. |
-| **S1G channels, any shape** | The region's S1G channel numbers (US `12,28,44` are the 8 MHz channels; others are 4, 2 or 1 MHz). Leave it empty for the default 8 MHz set, or `*` for every channel of the region. |
-| **Live retuning** | Region, channels and dwell take effect at runtime; the scan loop re-tunes the modem between sweeps. |
+| **Bandwidth and channels, picked from a list** | In the interface options (the gear icon) choose a bandwidth (1, 2, 4, 8 MHz or all) and tick channels in a checklist grouped region → bandwidth, each shown with its centre frequency (US ch 28 = 916.0 MHz, 8 MHz). Leave them unticked to scan every channel of the bandwidth; only ticks under the chosen region count. The channel plan comes from the MM-IoT-SDK's regulatory database (`tools/gen_halow_regions.py` writes `host/halow_regions.py`). |
+| **Live toolbar** | The *ESP32-HaLow* profile shows the HaLow interface toolbar: Region, Bandwidth and Channel switch the board straight away while capturing (Channel = every channel of the bandwidth, the ones ticked in the options, or one channel to stay on), and Dwell is sent with *Apply dwell*. A change cuts the current sweep short, so it shows within about a second. |
 | **Radio metadata** | A radiotap header per frame: the sub-GHz centre frequency and the signal in dBm. |
 | **Receive only** | The monitor interface never transmits. |
 
@@ -56,7 +56,7 @@ Build and flash the firmware against your MM-IoT-SDK (full steps, with the envir
 the board pin maps, in [BUILD-AND-TEST.md](BUILD-AND-TEST.md)):
 
 ```bash
-export MMIOT_ROOT=/path/to/mm-iot-esp32/framework   # your MM-IoT-SDK checkout
+export MMIOT_ROOT=/path/to/mm-iot-esp32   # your MM-IoT-SDK checkout (the folder holding framework/)
 cd firmware
 idf.py set-target esp32s3
 idf.py -p /dev/ttyACM0 flash                         # COM14 on Windows
@@ -86,6 +86,8 @@ Most people let Wireshark drive. For scripted captures:
 ```bash
 python host/sniffer.py -p COM14                                 # open Wireshark on the board
 python host/sniffer.py -p COM14 --region US -c 12,28,44 -d 1500 # region, channels, dwell (ms)
+python host/sniffer.py -p COM14 --region US -w 2               # every 2 MHz channel of the region
+python host/sniffer.py -p COM14 --region US -w 2 -c 18,26      # some of them (others are dropped, with a note)
 python host/sniffer.py -p COM14 --region EU -c '*' --no-wireshark --duration 60 -f out.pcap
 ```
 
@@ -135,7 +137,7 @@ a station operating on an 8 MHz channel can show the narrow primary frequency ra
 - The **Morse Micro MM-IoT-SDK** (to build the firmware) — see [BUILD-AND-TEST.md](BUILD-AND-TEST.md).
 - **Wireshark** 4.2+.
 - **Python** 3.8+ with `pyserial`.
-- **ESP-IDF** v5.5+ to build the firmware.
+- **ESP-IDF** to build the firmware (tested with v5.1.2).
 
 On **Linux** the board appears as `/dev/ttyACM0`, and only members of the group that owns it may open
 it (`dialout` on Debian/Ubuntu/Fedora, `uucp` on Arch): `sudo usermod -aG dialout $USER`, then log
@@ -146,8 +148,12 @@ out and back in.
 - **New; bench-tested, not yet proven on the air.** The firmware streams S1G records to a host over
   USB. The host/extcap glue here is freshly adapted and should be verified end-to-end in Wireshark
   against real HaLow traffic.
-- **Channel width in the display is the primary sub-channel**, not always the operating width (see
-  above).
+- **4 and 8 MHz channels are scanned through their 2 MHz channels.** The chip's scan only tunes
+  1 and 2 MHz channels (the SDK drops wider ones), so the firmware scans a wide channel as the
+  2 MHz channels inside it: US 8 MHz ch 44 (920-928 MHz) is 2 MHz 38/42/46/50, and frames show
+  the frequency of the 2 MHz channel they were heard on (an AP's primary, e.g. 923 MHz). That is
+  where a wide network's beacons, management and control frames are; data sent as full 4/8 MHz
+  PPDUs is not received. The toolbar status line names the 2 MHz channels being scanned.
 - **One channel at a time.** The modem dwells on each channel of the scan set in turn; hopping trades
   coverage for completeness.
 - **Receive only.** The MONITOR interface never transmits; it decodes 802.11ah and nothing else on

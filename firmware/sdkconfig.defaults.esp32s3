@@ -19,6 +19,7 @@ CONFIG_MM_SPI_IRQ=3
 CONFIG_MM_BCF_FILE="bcf_mf16858.mbin"
 CONFIG_MM_FW_FILE="mm6108.mbin"
 
-# Console over the XIAO native USB (USB-Serial/JTAG)
-CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
-# CONFIG_ESP_CONSOLE_UART_DEFAULT is not set
+# No IDF console here: sdkconfig.defaults sets CONFIG_ESP_CONSOLE_NONE so scan.c owns the native
+# USB (USB-Serial/JTAG) alone. Do not put the console on USB-Serial/JTAG in this file — it is
+# applied after sdkconfig.defaults, and the console and the capture stream then deadlock the port
+# (the board stops reading host commands once capture starts).

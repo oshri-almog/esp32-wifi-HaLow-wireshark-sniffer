@@ -69,6 +69,7 @@ static struct mmosal_mutex *g_cfg_mutex;                         /* guards g_req
 static char g_region[3]     = COUNTRY_CODE;     /* active domain code, or "*" for ALL (the union) */
 static char g_req_region[3] = COUNTRY_CODE;     /* requested (command_task -> scan loop) */
 static volatile int g_region_pending;
+static volatile int g_retuning;   /* scan loop is applying a REGION/CHANNELS change */
 static struct mmwlan_s1g_channel        g_union_chans[MON_MAX_UNION];  /* built once, lazily */
 static struct mmwlan_s1g_channel_list   g_union_list;                  /* .num_channels 0 until built */
 
@@ -457,6 +458,8 @@ static void create_mon_vif(void)
 #include <string.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <stdio.h>
+#include <sys/reent.h>
 
 #define USB_RX_BUF_SIZE   1024
 #define USB_TX_BUF_SIZE   8192
@@ -580,7 +583,11 @@ static void emit_frame(const uint8_t *frame, uint32_t len, int16_t rssi, uint16_
     /* radiotap */
     memset(rec + 16, 0, 15);
     memcpy(rec + 18, &rtlen, 2); memcpy(rec + 20, &present, 4);
-    /* rec[24]=FLAGS=0, rec[25]=pad for 2-byte CHANNEL alignment */
+    /* rec[24]=FLAGS: 0x10 = the frame ends in its 4-byte FCS. The MM6108 RX path hands up
+     * MPDUs with the FCS attached (verified: valid CRC-32 on every captured S1G beacon);
+     * without this flag Wireshark parses the FCS as a trailing tag and marks the frame
+     * malformed. rec[25]=pad for 2-byte CHANNEL alignment */
+    rec[24] = 0x10;
     memcpy(rec + 26, &freq_mhz, 2); memcpy(rec + 28, &chflags, 2);  /* CHANNEL */
     rec[30] = (uint8_t)(int8_t)rssi;                                 /* DBM_ANTSIGNAL (signed) */
     /* frame */
@@ -764,11 +771,57 @@ static void command_task(void *arg)
     }
 }
 
+/* Append one channel to g_active_chans[*out], skipping one that is already there. */
+static void add_scan_channel(const struct mmwlan_s1g_channel *c, unsigned *out)
+{
+    for (unsigned k = 0; k < *out; k++) {
+        if (g_active_chans[k].centre_freq_hz == c->centre_freq_hz &&
+            g_active_chans[k].bw_mhz == c->bw_mhz) {
+            return;
+        }
+    }
+    if (*out < MON_MAX_UNION) g_active_chans[(*out)++] = *c;
+}
+
+/* Add a channel to the scan set the way the chip can actually scan it.
+ *
+ * The SDK's hardware scan (morselib umac/scan/hw_scan.c, hw_scan_construct_channel_list_tlv)
+ * only puts channels of 1 or 2 MHz into the list it hands the chip: a 4 or 8 MHz entry is
+ * silently dropped. A scan set of wide channels alone (the US 8 MHz 12/28/44, say) therefore
+ * left the chip on whatever it was last tuned to - every 8 MHz choice "stayed on 916 MHz".
+ *
+ * A wide BSS beacons and exchanges its control/management frames on a 2 MHz (or 1 MHz) primary
+ * channel inside its band, so a wide channel is scanned as the region's 2 MHz channels that lie
+ * inside it (US 44 = 920-928 MHz -> 2 MHz 38/42/46/50), or its 1 MHz channels where the region
+ * has no 2 MHz ones there. Frames then carry the frequency of that sub-channel. */
+static void add_scannable(const struct mmwlan_s1g_channel *c, unsigned *out)
+{
+    if (c->bw_mhz <= 2) {
+        add_scan_channel(c, out);
+        return;
+    }
+    uint32_t half = (uint32_t)c->bw_mhz * 500000u;          /* half the width, in Hz */
+    uint32_t lo = c->centre_freq_hz - half, hi = c->centre_freq_hz + half;
+    for (uint8_t sub_bw = 2; sub_bw >= 1; sub_bw--) {
+        bool found = false;
+        for (unsigned i = 0; i < g_full_list->num_channels; i++) {
+            const struct mmwlan_s1g_channel *s = &g_full_list->channels[i];
+            uint32_t sh = (uint32_t)s->bw_mhz * 500000u;
+            if (s->bw_mhz == sub_bw && s->centre_freq_hz - sh >= lo && s->centre_freq_hz + sh <= hi) {
+                add_scan_channel(s, out);
+                found = true;
+            }
+        }
+        if (found) return;
+    }
+}
+
 /* Fill g_active_list from g_full_list, selecting the channels whose s1g_chan_num appears
  * in nums[0..count). count == 0 selects the default 8 MHz set {12,28,44}. Requested
- * numbers not present in the US regulatory domain are skipped; if nothing matches, falls
- * back to the single channel nearest 916 MHz at 8 MHz bandwidth. Updates
- * s_mon_freq_100khz to the first selected channel. Returns the number selected. */
+ * numbers not present in the region are skipped; if nothing matches, the whole region is
+ * scanned. 4 and 8 MHz channels are scanned through the 2 MHz channels inside them (see
+ * add_scannable). Updates s_mon_freq_100khz to the first selected channel. Returns the
+ * number of channels the chip will dwell on. */
 static unsigned build_active_list(const uint8_t *nums, unsigned count, int all)
 {
     static const uint8_t default_set[] = { 12, 28, 44 };   /* the three US 8 MHz channels */
@@ -776,17 +829,17 @@ static unsigned build_active_list(const uint8_t *nums, unsigned count, int all)
 
     if (all) {
         /* Every channel of the active region (or the cross-region union). */
-        for (unsigned i = 0; i < g_full_list->num_channels && out < MON_MAX_UNION; i++) {
-            g_active_chans[out++] = g_full_list->channels[i];
+        for (unsigned i = 0; i < g_full_list->num_channels; i++) {
+            add_scannable(&g_full_list->channels[i], &out);
         }
     } else {
         const uint8_t *sel = nums;
         unsigned nsel = count;
         if (nsel == 0) { sel = default_set; nsel = 3; }    /* no CHANNELS: the default 8 MHz set */
-        for (unsigned r = 0; r < nsel && out < MON_MAX_UNION; r++) {
+        for (unsigned r = 0; r < nsel; r++) {
             for (unsigned i = 0; i < g_full_list->num_channels; i++) {
                 if (g_full_list->channels[i].s1g_chan_num == sel[r]) {
-                    g_active_chans[out++] = g_full_list->channels[i];
+                    add_scannable(&g_full_list->channels[i], &out);
                     break;
                 }
             }
@@ -795,8 +848,8 @@ static unsigned build_active_list(const uint8_t *nums, unsigned count, int all)
          * fall back to the whole region so the board still scans something valid rather than
          * an empty list (which set_channel_list would reject). */
         if (out == 0) {
-            for (unsigned i = 0; i < g_full_list->num_channels && out < MON_MAX_UNION; i++) {
-                g_active_chans[out++] = g_full_list->channels[i];
+            for (unsigned i = 0; i < g_full_list->num_channels; i++) {
+                add_scannable(&g_full_list->channels[i], &out);
             }
         }
     }
@@ -879,6 +932,13 @@ static void apply_config(void)
     create_mon_vif();
 }
 
+/* stdout/stderr sink: accepts and drops everything (see app_main). */
+static int discard_write(void *cookie, const char *buf, int n)
+{
+    (void)cookie; (void)buf;
+    return n;
+}
+
 void app_main(void)
 {
     enum mmwlan_status status;
@@ -897,6 +957,20 @@ void app_main(void)
      * The esp32c5 sniffer does exactly this. After this, printf() goes nowhere; all host
      * output must go through port_write(). */
     esp_rom_install_channel_putc(2, NULL);
+    /* ALSO CRITICAL: the MM-IoT-SDK prints to stdout on its own — mm_shims' mmhal_log_write
+     * (every MMLOG_ERR/WRN) and the "Actual SPI CLK" line on each transceiver boot — and with
+     * the IDF console off that text still reached the USB port, landing in the middle of the
+     * pcap records on every REGION/CHANNELS reconfigure (host: "damaged PCAP record" resync
+     * storms). Point stdout/stderr at a stream that discards everything, for this task and,
+     * via _GLOBAL_REENT, for every task created after this (the SDK's tasks included). */
+    {
+        FILE *discard = fwopen(NULL, discard_write);
+        if (discard != NULL) {
+            setvbuf(discard, NULL, _IONBF, 0);
+            stdout = stderr = discard;
+            _GLOBAL_REENT->_stdout = _GLOBAL_REENT->_stderr = discard;
+        }
+    }
     s_rb = xRingbufferCreate(MON_RB_SIZE, RINGBUF_TYPE_NOSPLIT);
 
     /* Boot banner over the driver (printf is now detached) so the host can detect boot. */
@@ -984,9 +1058,11 @@ void app_main(void)
         /* Apply a host channel/bandwidth change between scans (requires the transceiver to
          * be inactive, so it shuts down, re-sets the list, re-boots, and re-adds the vif). */
         if (g_region_pending || g_reconfig_pending) {
+            g_retuning = 1;                 /* the tap drops frames until the new set is tuned */
             g_region_pending = 0;
             g_reconfig_pending = 0;
             apply_config();                 /* one reconfigure handles region and/or channels */
+            g_retuning = 0;
         }
 
         num_scan_results = 0;
@@ -1006,7 +1082,16 @@ void app_main(void)
          * wait so a missed completion callback can't wedge the loop. */
         uint32_t budget = (uint32_t)g_dwell_ms * (g_active_list.num_channels + 1) + 2000;
         uint32_t waited = 0;
+        bool aborted = false;
         while (!g_scan_done && waited < budget) {
+            /* A host change (live toolbar) should not wait for the rest of the sweep - 13 x 2 MHz
+             * or 26 x 1 MHz channels at the default dwell is 20-40 s. Abort the scan once: the SDK
+             * then completes it with MMWLAN_SCAN_TERMINATED, which sets g_scan_done, so the change is
+             * still applied only once the transceiver is idle (see above). */
+            if (!aborted && (g_region_pending || g_reconfig_pending)) {
+                (void)mmwlan_scan_abort();
+                aborted = true;
+            }
             mmosal_task_sleep(50);
             waited += 50;
         }
@@ -1031,7 +1116,10 @@ void halow_mon_tap(const uint8_t *frame, uint32_t len, int16_t rssi,
 {
     (void)noise_dbm; (void)bw_mhz; (void)vif_id;
     ++s_halow_tap_count;
-    if (g_stream) {                 /* streaming pcap to the app: emit binary, no text */
+    /* Streaming pcap to the app: emit binary, no text. Not while a host REGION/CHANNELS change
+     * is waiting for the scan loop: the radio is still on the old set until then, and those
+     * frames would look as if the new choice had not taken effect. */
+    if (g_stream && !g_region_pending && !g_reconfig_pending && !g_retuning) {
         emit_frame(frame, len, rssi, freq_100khz);
     }
     /* No text here: any printf on this path races the writer's USB writes and wedges the

@@ -6,7 +6,7 @@ are not (see [the licence note](#the-morse-micro-parts-are-not-in-this-repositor
 
 ## Prerequisites
 
-- **ESP-IDF v5.5+**, installed and exported (`. $IDF_PATH/export.sh`, or `export.bat` on Windows).
+- **ESP-IDF** (tested with **v5.1.2**), installed and exported (`. $IDF_PATH/export.sh`, or `export.bat` on Windows).
 - **The Morse Micro MM-IoT-SDK** for ESP32 (the `mm-iot-esp32` package), from Morse Micro's
   developer programme. It provides `framework/morselib`, `framework/mm_shims`,
   `framework/src/mmregdb` and the MM6108 firmware/BCF blobs (`mm6108.mbin`, `bcf_*.mbin`).
@@ -33,12 +33,14 @@ them — an image statically links `morselib`).
 
 ## 1. Point the build at your MM-IoT-SDK
 
-Set `MMIOT_ROOT` to the **`framework`** directory of your MM-IoT-SDK checkout. The root
+Set `MMIOT_ROOT` to the **top-level** directory of your MM-IoT-SDK checkout (`mm-iot-esp32`, the
+folder that *contains* `framework`) — `firmware/main/idf_component.yml` appends `/framework/...`
+itself, so pointing it at `framework` makes the build look for `framework/framework`. The root
 `firmware/CMakeLists.txt` fails fast with a clear message if it is unset.
 
 ```bash
-export MMIOT_ROOT=/path/to/mm-iot-esp32/framework      # Linux/macOS
-# Windows (PowerShell):  $env:MMIOT_ROOT = "C:\path\to\mm-iot-esp32\framework"
+export MMIOT_ROOT=/path/to/mm-iot-esp32      # Linux/macOS
+# Windows (PowerShell):  $env:MMIOT_ROOT = "C:\path\to\mm-iot-esp32"
 ```
 
 ## 2. Build
@@ -86,7 +88,10 @@ python extcap/install.py
 ```
 
 Open Wireshark, press <kbd>F5</kbd>, and the *ESP32 Wi-Fi HaLow sniffer* interface should appear.
-Set the region, channels and dwell in the interface options, then capture.
+In the interface options (gear icon) pick the region and bandwidth, tick channels if you want only
+some (none ticked = every channel of the bandwidth), then capture. The installer also turns on the
+HaLow interface toolbar in the *ESP32-HaLow* profile (close Wireshark first: it rewrites the profile's
+`recent` file on exit); elsewhere use View → Interface Toolbars → ESP32 Wi-Fi HaLow sniffer.
 
 ## 5. Verify the capture path
 
@@ -106,17 +111,26 @@ Work up from the board, so a failure is easy to localise:
    Frames should decode as 802.11 (S1G) over radiotap. Check the per-frame frequency and signal.
 4. **Offline framing tests** (no hardware):
    ```bash
-   python -m pytest tests/
+   python tests/test_pcap_framing.py
+   python tests/test_halow_channels.py
+   python tests/test_control_pipe.py
+   python tests/test_caps_filter.py
+   python tests/test_scan_scope.py
    ```
 
 ## 6. What to confirm on hardware
 
 - The `MODE HALOW` / `REGION` / `CHANNELS` / `DWELL` / `START` send order and that a runtime region
   or channel change re-tunes cleanly (the firmware reboots the transceiver between sweeps).
-- That the extcap's region list and channel entry map to the right `REGION`/`CHANNELS` lines.
+- That the extcap's region, bandwidth and ticked channels map to the right `REGION`/`CHANNELS` lines,
+  and that the toolbar's Region/Bandwidth/Channel switch the board within about a second (the status
+  line shows what is being scanned; the radiotap frequency should follow).
+- After an MM-IoT-SDK update, regenerate the channel table and check the diff:
+  `MMIOT_ROOT=… python tools/gen_halow_regions.py`.
 - The radiotap frequency against the expected S1G centre frequency for the chosen channel.
-- The display shows the **primary sub-channel** for wide channels (expected — see the README); the
-  operating width is in the beacon's S1G Operation element if you want to confirm it.
+- A 4/8 MHz channel is scanned on the 2 MHz channels inside it (US 44 -> 921/923/925/927 MHz),
+  so frames show a 2 MHz frequency inside the chosen channel - the AP's primary for its beacons.
+  The beacon's S1G Operation element carries the operating width if you want to confirm it.
 
 ## Reference
 

@@ -52,8 +52,38 @@ def profiles_dir():
     return os.path.join(base, "profiles")
 
 
+# The interface toolbar (region / bandwidth / channel while capturing) is named after the extcap's
+# display name; listing it in the profile's "recent" file shows it whenever the profile is in use.
+TOOLBAR_NAME = "ESP32 Wi-Fi HaLow sniffer"
+TOOLBAR_KEY = "gui.interface_toolbar_show:"
+
+
+def show_toolbar(profile_dir):
+    """Make the profile show the HaLow interface toolbar, changing nothing else in its "recent" file.
+    Wireshark rewrites that file when it exits, so do this with Wireshark closed."""
+    path = os.path.join(profile_dir, "recent")
+    lines = []
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith(TOOLBAR_KEY):
+            names = [n.strip() for n in line[len(TOOLBAR_KEY):].split(",") if n.strip()]
+            if TOOLBAR_NAME in names:
+                return False
+            lines[i] = "%s %s" % (TOOLBAR_KEY, ",".join(names + [TOOLBAR_NAME]))
+            break
+    else:
+        lines += ["", "# Interface Toolbars show.", "# List of interface toolbars to show.",
+                  "%s %s" % (TOOLBAR_KEY, TOOLBAR_NAME)]
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    return True
+
+
 def install_profile(force=False):
-    """Put the Wireshark profile in place: the 802.11 columns, colours and WLAN filter buttons."""
+    """Put the Wireshark profile in place: the 802.11 columns, colours, WLAN filter buttons and the
+    HaLow interface toolbar."""
     if not os.path.isdir(PROFILE_SRC):
         print("[!] No profile in the repository at %s" % PROFILE_SRC)
         return None
@@ -61,13 +91,16 @@ def install_profile(force=False):
     if os.path.isdir(dest) and not force:
         print("[i] Wireshark profile '%s' is already there, left untouched." % PROFILE_NAME)
         print("    Use --force-profile to overwrite it with the one from this repository.")
+        if show_toolbar(dest):
+            print("[+] The profile now shows the HaLow interface toolbar (View -> Interface Toolbars).")
         return PROFILE_NAME
     os.makedirs(dest, exist_ok=True)
     for name in sorted(os.listdir(PROFILE_SRC)):
         src = os.path.join(PROFILE_SRC, name)
         if os.path.isfile(src):
             shutil.copyfile(src, os.path.join(dest, name))
-    print("[+] Installed Wireshark profile '%s' (%s)" % (PROFILE_NAME, dest))
+    show_toolbar(dest)   # the repository's profile has no "recent" of its own beyond this
+    print("[+] Installed Wireshark profile '%s' (%s), with the HaLow interface toolbar" % (PROFILE_NAME, dest))
     return PROFILE_NAME
 
 
