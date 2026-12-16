@@ -42,10 +42,10 @@ hardware (a Morse Micro MM6108 modem on an ESP32-S3 host, instead of an ESP32-C5
   <img src="docs/images/heltec-rc32.jpg" alt="Two Heltec RC32 HaLow boards and a USB-A to USB-C adapter" width="420">
 </p>
 
-This project is developed and tested on the **[Heltec RC32](https://heltec.org/project/rc32/)**
-(HT-HC32), an ESP32-S3 with a Morse Micro MM6108 HaLow radio in a small USB-C case. In the photo
-the left board has its lid off (the RadioCore "Wireless Barebone System" label) and the right one
-is closed; the adapter connects the board's USB-C port to a USB-A port on the PC.
+Everything here was built and tested on the [Heltec RC32](https://heltec.org/project/rc32/), a
+small USB-C box with an ESP32-S3 and a Morse Micro MM6108 HaLow radio inside. The one on the left
+has its lid off; the one on the right is closed. The little adapter in front is just for plugging
+it into a USB-A port.
 
 ## What it does
 
