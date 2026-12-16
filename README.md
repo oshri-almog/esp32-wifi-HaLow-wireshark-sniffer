@@ -27,10 +27,14 @@ hardware (a Morse Micro MM6108 modem on an ESP32-S3 host, instead of an ESP32-C5
 > there is **no browser flasher** for this project — you flash the image you build, with esptool.
 > See [BUILD-AND-TEST.md](BUILD-AND-TEST.md).
 
-> **Status: new and bench-tested, not yet proven on the air.** The firmware streams S1G records
-> from the board to a host over USB. The host helper and Wireshark extcap here are freshly adapted
-> from the sibling project and are intended to be built and verified against hardware — see
-> [BUILD-AND-TEST.md](BUILD-AND-TEST.md) and [Known limitations](#known-limitations).
+> **Status: tested on the air.** On 2026-12-16 a Heltec RC32 sniffer was tested against two
+> HaLow routers (an RC32 access point and an RC32 station) on US channels at 1, 2, 4 and 8 MHz.
+> On every setting the access point's beacons were heard on the exact channel and while hopping
+> all channels of that width, with no bad FCS. Nothing from the AP was captured when the
+> sniffer was set to a different channel. A Seeed XIAO ESP32-S3 board also captured live
+> beacons in Wireshark. The live toolbar was used to switch region, bandwidth and channel
+> during capture. Testing so far covers Windows hosts and the US region only; see
+> [Known limitations](#known-limitations).
 
 ## Hardware
 
@@ -156,9 +160,8 @@ out and back in.
 
 ## Known limitations
 
-- **New; bench-tested, not yet proven on the air.** The firmware streams S1G records to a host over
-  USB. The host/extcap glue here is freshly adapted and should be verified end-to-end in Wireshark
-  against real HaLow traffic.
+- **Tested on Windows and the US region only.** Linux and macOS hosts and the other regions are
+  expected to work the same way but have not been tried against live HaLow traffic.
 - **4 and 8 MHz channels are scanned through their 2 MHz channels.** The chip's scan only tunes
   1 and 2 MHz channels (the SDK drops wider ones), so the firmware scans a wide channel as the
   2 MHz channels inside it: US 8 MHz ch 44 (920-928 MHz) is 2 MHz 38/42/46/50, and frames show
